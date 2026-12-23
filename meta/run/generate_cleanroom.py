@@ -16,6 +16,7 @@ from meta.common.conflicts import loader_conflicts
 from meta.common.forge import FORGE_COMPONENT
 from meta.common.mojang import LWJGL_COMPONENT
 from meta.model import MetaPackage, MetaVersion
+from meta.model.mojang import MojangJavaComponent
 
 
 def read_patch(tag: str, uid: str) -> MetaVersion:
@@ -48,6 +49,11 @@ def generate_modern(entry: dict[str, str]) -> tuple[MetaVersion, MetaVersion]:
     cleanroom.type         = "alpha"
     cleanroom.release_time = datetime.fromisoformat(entry["published_at"])
     cleanroom.conflicts    = loader_conflicts([COMPONENT])
+
+    # 0.7.0-alpha and some other modern versions do not specify 'compatibleJavaName',
+    # so instances default to 'jre-legacy' because of the vanilla Minecraft patch for 1.12.2
+    if cleanroom.compatible_java_majors == [25] and not cleanroom.compatible_java_name:
+        cleanroom.compatible_java_name = MojangJavaComponent.Epsilon.value
 
     return cleanroom, lwjgl
 
