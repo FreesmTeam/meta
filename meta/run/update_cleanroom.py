@@ -5,10 +5,17 @@ import zipfile
 import hashlib
 
 from meta.common import upstream_path, ensure_upstream_dir, default_session
-from meta.common.cleanroom import format_patch_file_name, BASE_DIR, VERSIONS_FILE, GITHUB_REPO
+from meta.common.cleanroom import (
+    BASE_DIR,
+    GITHUB_REPO,
+    RELEASES_API_URL,
+    VERSIONS_FILE,
+    format_patch_file_name,
+)
 from meta.common.forge import FORGE_COMPONENT
-from meta.common.http import get_github_releases
+from meta.common.github import fetch_releases
 from meta.model import GradleSpecifier, MojangArtifact, MojangLibraryDownloads
+from meta.model.github import GitHubReleaseAsset
 
 UPSTREAM_DIR = upstream_path()
 
@@ -24,27 +31,35 @@ EMPTY_JAR = MojangArtifact(
 )
 
 
-def resolve_cleanroom_universal_artifact(zf, assets: list[dict], tag: str) -> MojangArtifact:
+def resolve_cleanroom_universal_artifact(
+    zf: zipfile.ZipFile,
+    assets: list[GitHubReleaseAsset],
+    tag: str
+) -> MojangArtifact:
     for asset in assets:
-        if asset["name"] != f"cleanroom-{tag}-universal.jar":
+        if asset.name != f"cleanroom-{tag}-universal.jar":
             continue
 
-        matching_size   = asset["size"]
-        bundled_library = zf.read(f"libraries/cleanroom-{tag}-universal.jar")
+        bundled_library = zf.read(f"libraries/{asset.name}")
         bundled_sha1    = hashlib.sha1(bundled_library).hexdigest()
 
-        if len(bundled_library) != matching_size:
+        if len(bundled_library) != asset.size:
             raise ValueError("The bundled universal Cleanroom jar does not match the release asset size-wise")
 
         return MojangArtifact(
-            url=asset["browser_download_url"],
+            url=asset.browser_download_url,
             sha1=bundled_sha1,
-            size=len(bundled_library)
+            size=asset.size,
         )
 
     raise ValueError("Could not find the corresponding release asset for the universal Cleanroom jar")
 
-def resolve_local_libraries(zf: zipfile.ZipFile, forge_patch: dict, assets: list[dict], tag: str):
+def resolve_local_libraries(
+    zf: zipfile.ZipFile,
+    forge_patch: dict,
+    assets: list[GitHubReleaseAsset],
+    tag: str
+):
     for library in forge_patch["libraries"]:
         if library.get("MMC-hint") != "local":
             continue
@@ -100,7 +115,11 @@ def resolve_local_libraries(zf: zipfile.ZipFile, forge_patch: dict, assets: list
         library["downloads"] = MojangLibraryDownloads(artifact=current_artifact).dict(exclude_none=True)
         del library["MMC-hint"]
 
-def get_mmc_patches(download_url: str, assets: list[dict], tag: str) -> dict[str, dict]:
+def get_mmc_patches(
+    download_url: str,
+    assets: list[GitHubReleaseAsset],
+    tag: str
+) -> dict[str, dict]:
     r = sess.get(download_url)
     r.raise_for_status()
 
@@ -118,7 +137,7 @@ def get_mmc_patches(download_url: str, assets: list[dict], tag: str) -> dict[str
 
     return result
 
-def get_download_url(tag: str, assets) -> str | None:
+def get_download_url(tag: str, assets: list[GitHubReleaseAsset]) -> str | None:
     candidate_old_format = (
         f"https://github.com/{GITHUB_REPO}/releases/download/"
         f"{tag}/Cleanroom-MMC-instance-{tag}.zip"
@@ -129,7 +148,7 @@ def get_download_url(tag: str, assets) -> str | None:
     )
 
     for asset in assets:
-        current = asset["browser_download_url"]
+        current = asset.browser_download_url
 
         if current == candidate_old_format or current == candidate_new_format:
             return current
@@ -137,13 +156,13 @@ def get_download_url(tag: str, assets) -> str | None:
     return None
 
 def main():
-    releases = get_github_releases(sess, GITHUB_REPO)
+    releases = fetch_releases(RELEASES_API_URL, sess)
 
     versions = []
     for release in releases:
-        tag          = release["tag_name"]
-        published_at = release["published_at"]
-        assets       = release["assets"]
+        tag          = release.tag_name
+        published_at = release.published_at
+        assets       = release.assets
 
         download_url = get_download_url(tag, assets)
 
